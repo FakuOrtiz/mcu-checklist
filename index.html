@@ -50,6 +50,9 @@
 
 
   /* progreso */
+  .stat-actions { display: flex; align-items: center; gap: 8px; }
+  #cuentaBtn[hidden] { display: none; }
+  #cuentaBtn .punto { width: 7px; height: 7px; border-radius: 50%; background: #3DDC84; flex-shrink: 0; }
   .stat-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
   .count { font-family: Bangers, cursive; font-size: 24px; letter-spacing: .03em; color: var(--text); margin: 0; }
   .count span { font-family: Inter, sans-serif; font-size: 12px; color: var(--muted); letter-spacing: 0; }
@@ -482,10 +485,13 @@
     <div>
       <p class="count" id="count"></p>
     </div>
+    <div class="stat-actions">
+    <button class="reset" id="cuentaBtn" hidden></button>
     <button class="reset" id="resetBtn">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
       Reiniciar
     </button>
+    </div>
   </div>
   <div class="progress-outer" id="overallBar"></div>
   <div class="controls-row" id="ucmControls">
@@ -2931,7 +2937,7 @@ const RATINGS_KEY = "mcu-ratings-v1";
 const TIEBREAK_KEY = "mcu-tiebreak-v1";
 let tiebreak = {};
 function loadTiebreak() { try { tiebreak = JSON.parse(localStorage.getItem(TIEBREAK_KEY) || "{}"); } catch (e) { tiebreak = {}; } }
-function saveTiebreak() { try { localStorage.setItem(TIEBREAK_KEY, JSON.stringify(tiebreak)); } catch (e) {} }
+function saveTiebreak() { try { localStorage.setItem(TIEBREAK_KEY, JSON.stringify(tiebreak)); } catch (e) {} tocarNube(); }
 function tieOrderOf(id) {
   const t = tiebreak[id];
   return t && t.r === ratings[id] ? t.o : null;
@@ -2948,7 +2954,7 @@ function compareRated(a, b) {
 function loadRatings() {
   try { ratings = JSON.parse(localStorage.getItem(RATINGS_KEY) || "{}"); } catch (e) { ratings = {}; }
 }
-function saveRatings() { try { localStorage.setItem(RATINGS_KEY, JSON.stringify(ratings)); } catch (e) {} }
+function saveRatings() { try { localStorage.setItem(RATINGS_KEY, JSON.stringify(ratings)); } catch (e) {} tocarNube(); }
 // Estrellas del menú: grandes, con botones para restar o sumar media estrella.
 function buildMenuRating(id) {
   const step = function (delta, label, path) {
@@ -2972,7 +2978,7 @@ let watchDates = {};
 function loadWatchDates() {
   try { watchDates = JSON.parse(localStorage.getItem(WATCH_DATES_KEY) || "{}"); } catch (e) { watchDates = {}; }
 }
-function saveWatchDates() { try { localStorage.setItem(WATCH_DATES_KEY, JSON.stringify(watchDates)); } catch (e) {} }
+function saveWatchDates() { try { localStorage.setItem(WATCH_DATES_KEY, JSON.stringify(watchDates)); } catch (e) {} tocarNube(); }
 function todayIso() {
   const d = new Date();
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -3109,7 +3115,7 @@ function loadState() {
     });
   } catch (e) { status = {}; }
 }
-function saveState() { try { localStorage.setItem(WATCHED_KEY, JSON.stringify(status)); } catch (e) {} }
+function saveState() { try { localStorage.setItem(WATCHED_KEY, JSON.stringify(status)); } catch (e) {} tocarNube(); }
 
 function showToast(message, color) {
   const el = document.getElementById("toast");
@@ -3812,7 +3818,7 @@ function buildSequence(seed) {
   });
 }
 function survivalRecord() { try { return Number(localStorage.getItem(SURVIVAL_RECORD_KEY)) || 0; } catch (e) { return 0; } }
-function saveSurvivalRecord(n) { try { localStorage.setItem(SURVIVAL_RECORD_KEY, String(n)); } catch (e) {} }
+function saveSurvivalRecord(n) { try { localStorage.setItem(SURVIVAL_RECORD_KEY, String(n)); } catch (e) {} tocarNube(); }
 
 function openSurvival() {
   document.getElementById("survivalBackdrop").classList.add("show");
@@ -4169,6 +4175,128 @@ document.getElementById("searchCloseBtn").addEventListener("click", closeSearch)
 document.getElementById("searchInput").addEventListener("input", renderSearchResults);
 document.addEventListener("keydown", function (e) { if (e.key === "Escape" && searchOpen) closeSearch(); });
 
+// ---------- cuenta de Google y respaldo en la nube ----------
+// Sin iniciar sesión todo queda en este navegador, como siempre. Entrando con Google, además se guarda en Firestore
+// (proyecto my-personal-apps, compartido con otras apps), en un documento propio de esa cuenta: ucm/datos/usuarios/<cuenta>.
+// Se guarda lo que marcaste, las fechas, las estrellas, el orden de los empates y el récord del quiz. Los pósters no.
+// Regla para juntar dos dispositivos: gana el que cambió último. La primera vez que una cuenta entra en un navegador
+// que ya tenía cosas marcadas, se suman las dos partes para no perder nada.
+const NUBE = {
+  proyecto: "my-personal-apps-efea7",
+  llave: "AIzaSyB4Qms9tuLoEDbm23RZEDlZhOBs4WvRTgQ",
+  dominio: "my-personal-apps-efea7.firebaseapp.com",
+  appId: "1:204018487275:web:9a53d2166bc5cbb59c53ae",
+  ruta: "ucm/datos/usuarios/"
+};
+const NUBE_BASE = "https://firestore.googleapis.com/v1/projects/" + NUBE.proyecto + "/databases/(default)/documents/" + NUBE.ruta;
+const SYNC_T_KEY = "mcu-sync-t";        // cuándo cambió por última vez lo de este navegador
+const SYNC_UID_KEY = "mcu-sync-uid";    // con qué cuenta se sincronizó este navegador
+const FB_VERSION = "10.14.1";
+let fbMod = null, fbAuth = null, usuario = null, porSubir = null, aplicandoNube = false;
+
+function leerLocal(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function ponerLocal(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function paqueteLocal() { return { status: status, ratings: ratings, watchDates: watchDates, tiebreak: tiebreak, record: survivalRecord() }; }
+function hayAlgoLocal() { const p = paqueteLocal(); return Object.keys(p.status).length + Object.keys(p.ratings).length + Object.keys(p.watchDates).length > 0 || p.record > 0; }
+
+// Lo llama cada guardado: anota la hora del cambio y programa la subida.
+function tocarNube() {
+  if (aplicandoNube) return;
+  ponerLocal(SYNC_T_KEY, String(Date.now()));
+  subirLuego();
+}
+function subirLuego() { if (!usuario) return; clearTimeout(porSubir); porSubir = setTimeout(subir, 900); }
+function subir() {
+  clearTimeout(porSubir); porSubir = null;
+  if (!usuario) return;
+  const t = Number(leerLocal(SYNC_T_KEY)) || Date.now();
+  const cuerpo = JSON.stringify({ fields: { estado: { stringValue: JSON.stringify(paqueteLocal()) }, t: { integerValue: String(t) } } });
+  const url = NUBE_BASE + usuario.uid;
+  usuario.getIdToken().then(function (pase) {
+    return fetch(url, { method: "PATCH", keepalive: true, headers: { "Content-Type": "application/json", Authorization: "Bearer " + pase }, body: cuerpo });
+  }).catch(function () {});
+}
+addEventListener("pagehide", function () { if (porSubir) subir(); });
+
+// Pone en pantalla (y en este navegador) un paquete que vino de la nube, sin volver a subirlo.
+function aplicarPaquete(p, t) {
+  aplicandoNube = true;
+  status = p.status || {}; ratings = p.ratings || {}; watchDates = p.watchDates || {}; tiebreak = p.tiebreak || {};
+  saveState(); saveRatings(); saveWatchDates(); saveTiebreak();
+  if ((p.record || 0) !== survivalRecord()) saveSurvivalRecord(p.record || 0);
+  aplicandoNube = false;
+  ponerLocal(SYNC_T_KEY, String(t));
+  render(); refreshSearch();
+}
+function sumarPaquetes(mio, otro) {
+  const junta = function (a, b) { return Object.assign({}, b || {}, a || {}); };   // si los dos tienen el mismo título, queda lo de acá
+  return { status: junta(mio.status, otro.status), ratings: junta(mio.ratings, otro.ratings), watchDates: junta(mio.watchDates, otro.watchDates),
+           tiebreak: junta(mio.tiebreak, otro.tiebreak), record: Math.max(mio.record || 0, otro.record || 0) };
+}
+function bajar() {
+  if (!usuario) return;
+  const uid = usuario.uid, url = NUBE_BASE + uid;
+  usuario.getIdToken().then(function (pase) { return fetch(url, { headers: { Authorization: "Bearer " + pase } }); }).then(function (r) {
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error("nube " + r.status);
+    return r.json();
+  }).then(function (doc) {
+    if (!usuario || usuario.uid !== uid) return;
+    const antes = leerLocal(SYNC_UID_KEY), tLocal = Number(leerLocal(SYNC_T_KEY)) || 0;
+    let remoto = null, tRemoto = 0;
+    if (doc && doc.fields) { try { remoto = JSON.parse(doc.fields.estado.stringValue); tRemoto = Number(doc.fields.t.integerValue) || 0; } catch (e) { remoto = null; } }
+    ponerLocal(SYNC_UID_KEY, uid);
+    if (antes && antes !== uid) {                         // este navegador era de otra cuenta: no se mezclan
+      if (remoto) return aplicarPaquete(remoto, tRemoto);
+      return aplicarPaquete({}, Date.now());
+    }
+    if (!remoto) { if (hayAlgoLocal()) { if (!tLocal) ponerLocal(SYNC_T_KEY, String(Date.now())); subir(); } return; }
+    if (!antes) {                                         // primera vez de esta cuenta acá: se suma todo
+      if (!hayAlgoLocal()) return aplicarPaquete(remoto, tRemoto);
+      aplicarPaquete(sumarPaquetes(paqueteLocal(), remoto), Date.now());
+      return subir();
+    }
+    if (tRemoto > tLocal) aplicarPaquete(remoto, tRemoto);
+    else if (tRemoto < tLocal) subir();
+  }).catch(function () {});
+}
+function pintarCuenta() {
+  const b = document.getElementById("cuentaBtn");
+  b.hidden = !fbAuth;
+  if (!fbAuth) return;
+  if (usuario) {
+    const nombre = (usuario.displayName || usuario.email || "").split(" ")[0];
+    b.innerHTML = '<span class="punto"></span>';
+    b.append(nombre || "Cuenta");
+    b.setAttribute("aria-label", "Sesión de " + nombre + ". Tocá para salir.");
+  } else {
+    b.textContent = "Entrar";
+    b.setAttribute("aria-label", "Entrar con Google para guardar el progreso");
+  }
+}
+function tocarCuenta() {
+  if (!fbAuth) return;
+  if (usuario) {
+    const nombre = usuario.displayName || usuario.email || "esta cuenta";
+    return showConfirm("¿Cerrar sesión?", "Tu progreso queda guardado en la cuenta de " + nombre + ".", function () { if (porSubir) subir(); fbMod.signOut(fbAuth); });
+  }
+  fbMod.signInWithPopup(fbAuth, new fbMod.GoogleAuthProvider()).catch(function (e) {
+    if (e && (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request")) return;
+    showToast("No se pudo entrar. Probá abrir la página en Chrome o Safari.", "#FF5A52");
+  });
+}
+function iniciarCuenta() {
+  document.getElementById("cuentaBtn").addEventListener("click", tocarCuenta);
+  const base = "https://www.gstatic.com/firebasejs/" + FB_VERSION + "/";
+  Promise.all([import(base + "firebase-app.js"), import(base + "firebase-auth.js")]).then(function (m) {
+    fbMod = m[1];
+    fbAuth = fbMod.getAuth(m[0].initializeApp({ apiKey: NUBE.llave, authDomain: NUBE.dominio, projectId: NUBE.proyecto, appId: NUBE.appId }));
+    fbMod.onAuthStateChanged(fbAuth, function (u) { usuario = u; pintarCuenta(); if (u) bajar(); });
+    pintarCuenta();
+  }).catch(function () {});                               // sin conexión o bloqueado: la app sigue andando sin cuenta
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") bajar(); });
+}
+
 loadState();
 loadPosterCache();
 loadPrefs();
@@ -4178,6 +4306,7 @@ loadWatchDates();
 loadLengthCache();
 syncControlButtons();
 render();
+iniciarCuenta();
 
 const missingPosters = DATA.concat(OTHER_DATA).filter(function (d) { return !posters[d.id]; });
 if (missingPosters.length > 0) {
