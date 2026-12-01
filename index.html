@@ -3158,8 +3158,9 @@ function setStatus(id, newStatus) {
 }
 
 let confirmCallback = null;
-function showConfirm(title, message, onConfirm) {
+function showConfirm(title, message, onConfirm, yesLabel) {
   confirmCallback = onConfirm;
+  document.getElementById("confirmYesBtn").textContent = yesLabel || "Sí, reiniciar";
   document.getElementById("confirmTitle").textContent = title;
   document.getElementById("resetOptions").style.display = "none";
   document.getElementById("confirmYesBtn").disabled = false;
@@ -4180,7 +4181,7 @@ document.addEventListener("keydown", function (e) { if (e.key === "Escape" && se
 // (proyecto my-personal-apps, compartido con otras apps), en un documento propio de esa cuenta: ucm/datos/usuarios/<cuenta>.
 // Se guarda lo que marcaste, las fechas, las estrellas, el orden de los empates y el récord del quiz. Los pósters no.
 // Regla para juntar dos dispositivos: gana el que cambió último. La primera vez que una cuenta entra en un navegador
-// que ya tenía cosas marcadas, se suman las dos partes para no perder nada.
+// que ya tenía cosas marcadas, se suman las dos partes; si un título está en las dos, queda lo de la cuenta.
 const NUBE = {
   proyecto: "my-personal-apps-efea7",
   llave: "AIzaSyB4Qms9tuLoEDbm23RZEDlZhOBs4WvRTgQ",
@@ -4229,7 +4230,7 @@ function aplicarPaquete(p, t) {
   render(); refreshSearch();
 }
 function sumarPaquetes(mio, otro) {
-  const junta = function (a, b) { return Object.assign({}, b || {}, a || {}); };   // si los dos tienen el mismo título, queda lo de acá
+  const junta = function (a, b) { return Object.assign({}, a || {}, b || {}); };   // si los dos tienen el mismo título, queda lo de la cuenta
   return { status: junta(mio.status, otro.status), ratings: junta(mio.ratings, otro.ratings), watchDates: junta(mio.watchDates, otro.watchDates),
            tiebreak: junta(mio.tiebreak, otro.tiebreak), record: Math.max(mio.record || 0, otro.record || 0) };
 }
@@ -4278,7 +4279,7 @@ function tocarCuenta() {
   if (!fbAuth) return;
   if (usuario) {
     const nombre = usuario.displayName || usuario.email || "esta cuenta";
-    return showConfirm("¿Cerrar sesión?", "Tu progreso queda guardado en la cuenta de " + nombre + ".", function () { if (porSubir) subir(); fbMod.signOut(fbAuth); });
+    return showConfirm("¿Cerrar sesión?", "Tu progreso queda guardado en la cuenta de " + nombre + ".", function () { if (porSubir) subir(); fbMod.signOut(fbAuth); }, "Sí, salir");
   }
   fbMod.signInWithPopup(fbAuth, new fbMod.GoogleAuthProvider()).catch(function (e) {
     if (e && (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request")) return;
